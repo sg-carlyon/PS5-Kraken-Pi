@@ -380,8 +380,8 @@ APPS = [
      "title": "PPSA99303", "elf": "ps5sx3/PS5SX3-Installer.elf"},
     {"key": "porpoise", "group": "Emulators", "name": "Porpoise", "desc": "GameCube and Wii",
      "title": "PPSA99764", "step": "porpoise"},
-    {"key": "playtendoh", "group": "Emulators", "name": "Playtendoh", "desc": "Wii U, Switch, 3DS and DS",
-     "title": "PPSA99360", "nas": "PS5/PPSA99360-Playtendoh"},
+    {"key": "playtendoh", "group": "Emulators", "name": "Playtendoh", "desc": "Wii U, Switch, 3DS and DS — install via ProsperoStore or RecompStore",
+     "title": "PPSA99360"},
     {"key": "playden", "group": "Emulators", "name": "Playden", "desc": "Your Steam, GOG and Epic PC games",
      "title": "FAKE77031", "step": "playden"},
     {"key": "recompstore", "group": "Stores", "name": "RecompStore", "desc": "Native ports, emulators and tools (v4.0.3)",
@@ -403,7 +403,7 @@ APPS = [
      "elf": "payloads/ps5save-v4.elf", "manual": True},
     {"key": "psbox", "group": "Tools", "name": "PSBox Cloud Gaming", "desc": "Xbox Cloud Gaming, Remote Play and GeForce NOW (v2.0.1)",
      "title": "PPSA99810"},
-    {"key": "ps5lm", "group": "Tools", "name": "PS5LM Plus", "desc": "Run AI models on the console (v0.8.3)",
+    {"key": "ps5lm", "group": "Tools", "name": "PS5LM Plus", "desc": "Run AI models on the console — install via ProsperoStore",
      "title": "PPSA99581"},
     {"key": "prosperodrop", "group": "Tools", "name": "ProsperoDrop", "desc": "Download manager, torrent client and debrid (v2.2.6)",
      "elf": "prosperodrop/ProsperoDrop-PS5-v2.2.6.elf"},
@@ -418,30 +418,30 @@ NAS_BIOS_FILES = [
     {
         "key": "ps2_pal",
         "name": "PS2 BIOS (PAL v2.30)",
-        "desc": "Australian/European PS2 games",
-        "nas_path": "BIOS/PS2/ps2-0230e-20080220.bin",
+        "desc": "Australian/European PS2 games — upload via dashboard or USB",
         "ps5_path": "/data/PCSX2/bios/ps2-0230e-20080220.bin",
+        "local_name": "ps2-0230e-20080220.bin",
     },
     {
         "key": "ps2_usa",
         "name": "PS2 BIOS (USA v2.30)",
-        "desc": "American PS2 games",
-        "nas_path": "BIOS/PS2/ps2-0230a-20080220.bin",
+        "desc": "American PS2 games — upload via dashboard or USB",
         "ps5_path": "/data/PCSX2/bios/ps2-0230a-20080220.bin",
+        "local_name": "ps2-0230a-20080220.bin",
     },
     {
         "key": "ps1_pal",
         "name": "PS1 BIOS (PAL)",
-        "desc": "Australian/European PS1 games",
-        "nas_path": "BIOS/PS1/scph5502.bin",
+        "desc": "Australian/European PS1 games — upload via dashboard or USB",
         "ps5_path": "/data/PCSX2/bios/scph5502.bin",
+        "local_name": "scph5502.bin",
     },
     {
         "key": "ps1_usa",
         "name": "PS1 BIOS (USA)",
-        "desc": "American PS1 games",
-        "nas_path": "BIOS/PS1/scph5501.bin",
+        "desc": "American PS1 games — upload via dashboard or USB",
         "ps5_path": "/data/PCSX2/bios/scph5501.bin",
+        "local_name": "scph5501.bin",
     },
 ]
 
@@ -793,7 +793,25 @@ def install_missing(status):
 
 
 def bios_to_ps5(bios, status):
-    nas_file_to_ps5(bios["nas_path"], bios["ps5_path"], status)
+    local_name = bios.get("local_name", "")
+    local_file = UPLOADS_DIR / local_name
+    if not local_file.is_file():
+        # Also check USB mount
+        for usb_file in USB_MOUNT_BASE.rglob(local_name):
+            local_file = usb_file
+            break
+    if not local_file.is_file():
+        raise OSError(f"{local_name} not found. Upload it via the dashboard or put it on a USB drive plugged into the Pi.")
+    remote_path = bios["ps5_path"]
+    total = local_file.stat().st_size
+    status["detail"] = f"Copying {local_name} to PS5..."
+    ftp = ftp_connect_dash()
+    try:
+        ftp_mkdirs_dash(ftp, remote_path.rsplit("/", 1)[0])
+        with open(local_file, "rb") as f:
+            ftp_store(ftp, remote_path, f, total, mb_progress(status))
+    finally:
+        ftp.close()
 
 
 def run_app_job(label, job):
@@ -1144,7 +1162,7 @@ pre { background: #04060a; border-radius: 8px; padding: 10px; margin-top: 6px; f
 </section>
 
 <section>
-  <div class="head"><h2>Games</h2><button class="primary" id="sync">Find new games on NAS</button></div>
+  <div class="head"><h2>Games</h2></div>
   <div class="job" id="xfer-job" role="status"></div>
   <div id="sync-out"></div>
 
@@ -1171,7 +1189,7 @@ pre { background: #04060a; border-radius: 8px; padding: 10px; margin-top: 6px; f
     <div class="btns" id="platforms"></div>
     <p class="dim" id="folder" style="margin-top:8px"></p>
     <div class="btns">
-      <button id="b-ps5">On the PS5</button><button id="b-ps5usb">PS5 USB</button><button id="b-nas">On the NAS</button><button id="b-local">On this server</button>
+      <button id="b-ps5">On the PS5</button><button id="b-ps5usb">PS5 USB</button><button id="b-local">On this server</button>
     </div>
     <div id="files" style="margin-top:10px"></div>
     <h3>From a link</h3>
@@ -1183,7 +1201,7 @@ pre { background: #04060a; border-radius: 8px; padding: 10px; margin-top: 6px; f
 
 <details class="card">
   <summary>BIOS and firmware</summary>
-  <p class="dim" style="margin-top:6px">Needed once per emulator. Files stay on the PS5 after a reboot.</p>
+  <p class="dim" style="margin-top:6px">Needed once per emulator. Upload BIOS files via the remote upload above, or put them on a USB drive plugged into the Pi. Then press Copy to send to the PS5.</p>
   <div id="bios" style="margin-top:10px"></div>
   <div class="job" id="fw-job" role="status"></div>
 </details>
@@ -1281,7 +1299,7 @@ function render() {
   showJob('app-job', setup || bios ? {state: 'idle'} : st.app_job);
   showJob('xfer-job', st.xfer_job);
   showJob('fw-job', bios && st.fw_job.state !== 'running' ? st.app_job : st.fw_job);
-  $('sync').disabled = !st.services.FTP || syncing || st.xfer_job.state === 'running';
+  if ($('sync')) $('sync').disabled = !st.services.FTP || syncing || st.xfer_job.state === 'running';
   $('b-url').disabled = $('b-ps5').disabled = !st.services.FTP;
   $('bios').querySelectorAll('button').forEach(b => b.disabled = !st.services.FTP || busy);
   renderApps(ready, busy);
@@ -1338,7 +1356,7 @@ async function refresh() {
 }
 
 async function runSync() {
-  syncing = true; $('sync').disabled = true;
+  syncing = true; if ($('sync')) $('sync').disabled = true;
   $('sync-out').replaceChildren(el('p', {className: 'dim', textContent: 'Comparing the NAS with the PS5...'}));
   if (!await post('/api/sync/check')) { syncing = false; $('sync-out').replaceChildren(); return; }
   let s;
@@ -1405,8 +1423,7 @@ function browseNas(path) {
 
 $('setup').onclick = () => post('/api/setup');
 $('auto').onclick = () => post('/api/autodeploy/toggle');
-$('sync').onclick = runSync;
-const NAS_MAP = {ps2:'PS2',ps3:'PS3',ps4:'PS4',ps5:'PS5',wii:'Wii',wiiu:'WiiU','switch':'Switch'};
+if ($('sync')) $('sync').onclick = runSync;
 function browsePS5() {
   browse('/api/games/list?dir=' + platform, f => [button('Delete', () => {
     if (confirm('Delete ' + f.name + ' from the PS5?'))
@@ -1414,7 +1431,6 @@ function browsePS5() {
   }, 'quiet')]);
 }
 $('b-ps5').onclick = browsePS5;
-$('b-nas').onclick = () => browseNas(NAS_MAP[platform] || '');
 $('b-local').onclick = () => browse('/api/games/local', f => [button('Copy', () => post('/api/games/local', {filename: f.name, dir: platform}))]);
 
 // --- USB game browser ---
