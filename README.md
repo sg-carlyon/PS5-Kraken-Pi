@@ -140,15 +140,18 @@ sudo git remote add origin https://github.com/sg-carlyon/PS5-Kraken-Pi.git
 ├── host.py                 # HTTPS exploit host + FakeDNS
 ├── dashboard.py            # Web dashboard (:8080)
 ├── setup.sh                # One-shot installer
+├── deploy-all.py           # Batch app installer
+├── jailbreak.sh            # Jailbreak helper script
+├── probe_tracker.py/.html  # Exploit probe diagnostics
 ├── scripts/
 │   ├── auto-update.sh      # Hourly git pull + smart restart
 │   ├── wireguard-setup.sh  # Split-tunnel VPN setup
 │   ├── usb-watcher.sh      # USB auto-mount (called by udev)
 │   └── scan-usb-games.py   # Scans USB for game files
 ├── artifacts/              # Payloads and homebrew PKGs
-├── uploads/                # Staging area for remote uploads
+├── uploads/                # Staging area for remote uploads (not in git)
 ├── document/               # Exploit HTML served to PS5
-├── certs/                  # Self-signed TLS cert
+├── certs/                  # Self-signed TLS cert (regenerated on setup)
 └── config/                 # Runtime config (not in git)
 ```
 
