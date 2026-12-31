@@ -32,7 +32,7 @@ ssh pi@<pi-ip>
 ### 3. Run setup
 
 ```bash
-git clone https://github.com/MotoSquid/PS5-Kraken-Pi.git
+git clone https://github.com/sg-carlyon/PS5-Kraken-Pi.git
 cd PS5-Kraken-Pi
 sudo bash setup.sh
 ```
@@ -131,7 +131,7 @@ A systemd timer checks GitHub every hour. If new commits are found:
 To set the remote after a local install:
 ```bash
 cd /opt/ps5-kraken
-sudo git remote add origin https://github.com/MotoSquid/PS5-Kraken-Pi.git
+sudo git remote add origin https://github.com/sg-carlyon/PS5-Kraken-Pi.git
 ```
 
 ## File layout
