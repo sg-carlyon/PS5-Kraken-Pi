@@ -351,6 +351,11 @@ def game_target(platform, filename):
 
 
 UPLOADS_DIR = Path("/opt/ps5-kraken/uploads")
+UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
+
+USB_STATE_FILE = Path("/tmp/ps5-usb-games.json")
+USB_MOUNT_BASE = Path("/media/ps5kraken")
+PS5_INFO_FILE = Path("/tmp/ps5-fw-info.json")
 
 NAS_HOST = os.environ.get("NAS_HOST", "192.168.0.1")
 NAS_SHARE = os.environ.get("NAS_SHARE", "Games")
@@ -911,6 +916,91 @@ def list_payloads():
     return payloads
 
 
+def list_usb_games():
+    if USB_STATE_FILE.is_file():
+        try:
+            return json.loads(USB_STATE_FILE.read_text())
+        except (json.JSONDecodeError, OSError):
+            pass
+    # Live scan fallback
+    games = []
+    if USB_MOUNT_BASE.is_dir():
+        exts = {".iso", ".bin", ".chd", ".pkg", ".wbfs", ".nsp", ".xci", ".wux"}
+        plat = {".iso": "ps2", ".bin": "ps2", ".chd": "ps2", ".pkg": "ps5",
+                ".wbfs": "wii", ".nsp": "switch", ".xci": "switch", ".wux": "wiiu"}
+        for f in USB_MOUNT_BASE.rglob("*"):
+            if f.suffix.lower() in exts and f.stat().st_size > 1048576:
+                games.append({"name": f.name, "path": str(f),
+                              "platform": plat.get(f.suffix.lower(), "ps2"),
+                              "size": f.stat().st_size,
+                              "size_mb": round(f.stat().st_size / 1048576, 1)})
+    return {"games": sorted(games, key=lambda g: g["name"].lower())}
+
+
+def usb_to_ps5(game, status):
+    src = Path(game["path"])
+    if not src.is_file():
+        raise OSError(f"USB file not found: {src}")
+    platform = game.get("platform", "ps2")
+    remote = f"{GAME_DIRS.get(platform, GAME_DIRS['ps2'])}/{src.name}"
+    total = src.stat().st_size
+    ftp = ftp_connect_dash()
+    try:
+        ftp_mkdirs_dash(ftp, remote.rsplit("/", 1)[0])
+        with open(src, "rb") as f:
+            return ftp_store(ftp, remote, f, total, mb_progress(status))
+    finally:
+        ftp.close()
+
+
+def read_ps5_info():
+    if PS5_INFO_FILE.is_file():
+        try:
+            return json.loads(PS5_INFO_FILE.read_text())
+        except (json.JSONDecodeError, OSError):
+            pass
+    return {}
+
+
+def handle_upload(handler):
+    content_type = handler.headers.get("Content-Type", "")
+    if "multipart/form-data" not in content_type:
+        return False, "Use multipart/form-data to upload files"
+    boundary = content_type.split("boundary=")[-1].strip()
+    length = int(handler.headers.get("Content-Length", 0))
+    if length < 1 or length > 4 * 1024 * 1024 * 1024:
+        return False, "File too large (max 4 GB)"
+    body = handler.rfile.read(length)
+    parts = body.split(f"--{boundary}".encode())
+    filename = ""
+    platform = "ps2"
+    file_data = b""
+    for part in parts:
+        if b"Content-Disposition" not in part:
+            continue
+        header_end = part.find(b"\r\n\r\n")
+        if header_end < 0:
+            continue
+        headers_raw = part[:header_end].decode(errors="replace")
+        payload = part[header_end + 4:]
+        if payload.endswith(b"\r\n"):
+            payload = payload[:-2]
+        if 'name="file"' in headers_raw or 'name="game"' in headers_raw:
+            fn_match = re.search(r'filename="([^"]+)"', headers_raw)
+            if fn_match:
+                filename = fn_match.group(1).split("/")[-1].split("\\")[-1]
+            file_data = payload
+        elif 'name="platform"' in headers_raw:
+            platform = payload.decode(errors="replace").strip()
+    if not filename or not file_data:
+        return False, "No file received"
+    safe_name = re.sub(r'[^\w\-. ()]', '_', filename)
+    dest = UPLOADS_DIR / safe_name
+    dest.write_bytes(file_data)
+    log(f"Uploaded {safe_name} ({len(file_data) // 1048576} MB) for {platform}")
+    return True, safe_name
+
+
 DASHBOARD_HTML = r"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -987,6 +1077,7 @@ pre { background: #04060a; border-radius: 8px; padding: 10px; margin-top: 6px; f
   <p class="dim" style="margin-top:8px">Setup starts the background tools and installs any app that is missing.</p>
   <div class="job" id="setup-job" role="status"></div>
   <div class="services dim" id="services"></div>
+  <div id="fw-info" class="dim" style="margin-top:10px"></div>
 </section>
 
 <section>
@@ -999,6 +1090,25 @@ pre { background: #04060a; border-radius: 8px; padding: 10px; margin-top: 6px; f
   <div class="head"><h2>Games</h2><button class="primary" id="sync">Find new games on NAS</button></div>
   <div class="job" id="xfer-job" role="status"></div>
   <div id="sync-out"></div>
+
+  <details style="margin-top:14px">
+    <summary>USB drive</summary>
+    <p class="dim" style="margin-top:6px">Plug a USB drive into the Pi — games are detected automatically.</p>
+    <div class="btns" style="margin-top:8px"><button id="b-usb-refresh">Scan USB</button></div>
+    <div id="usb-games" style="margin-top:10px"></div>
+  </details>
+
+  <details style="margin-top:14px">
+    <summary>Upload a game remotely</summary>
+    <p class="dim" style="margin-top:6px">Drop a file here or pick one — it uploads to the Pi, then copies to the PS5.</p>
+    <div class="btns" id="upload-plats" style="margin-top:8px"></div>
+    <div id="drop-zone" style="margin-top:10px; padding:30px; border:2px dashed var(--border); border-radius:12px; text-align:center; color:var(--dim); cursor:pointer">
+      Drop game files here, or click to browse
+      <input type="file" id="file-input" style="display:none" accept=".iso,.bin,.chd,.pkg,.wbfs,.nsp,.xci,.wux,.cue">
+    </div>
+    <div class="job" id="upload-job" role="status"></div>
+  </details>
+
   <details style="margin-top:14px">
     <summary>Browse or add games one at a time</summary>
     <div class="btns" id="platforms"></div>
@@ -1088,6 +1198,10 @@ function render() {
   $('auto').setAttribute('aria-pressed', st.auto);
   $('services').replaceChildren(...Object.entries(st.services).map(([k, v]) =>
     el('span', {className: v ? 'up' : '', textContent: k + (v ? ' on' : ' off')})));
+  if (st.ps5_fw) {
+    $('fw-info').textContent = 'PS5 firmware: ' + st.ps5_fw.version + (st.ps5_fw.supported ? ' (supported)' : ' (may not be supported)');
+    $('fw-info').style.color = st.ps5_fw.supported ? 'var(--green)' : 'var(--yellow)';
+  }
   const setup = /^(Setup|Everything is set up)/.test(st.app_job.detail) || st.watcher.state === 'deploying';
   const settling = {state: 'running', detail: st.watcher.detail, progress: ''};
   showJob('setup-job', st.watcher.state === 'stabilizing' ? settling : setup ? st.app_job : {state: 'idle'});
@@ -1230,6 +1344,70 @@ function browsePS5() {
 $('b-ps5').onclick = browsePS5;
 $('b-nas').onclick = () => browseNas(NAS_MAP[platform] || '');
 $('b-local').onclick = () => browse('/api/games/local', f => [button('Copy', () => post('/api/games/local', {filename: f.name, dir: platform}))]);
+
+// --- USB game browser ---
+let uploadPlatform = 'ps2';
+async function refreshUsb() {
+  $('usb-games').replaceChildren(el('p', {className: 'dim', textContent: 'Scanning...'}));
+  try {
+    const r = await get('/api/games/usb');
+    if (!r.games || !r.games.length) {
+      $('usb-games').replaceChildren(el('p', {className: 'dim', textContent: 'No USB drive detected, or no game files found.'}));
+      return;
+    }
+    const out = [];
+    let lastPlat = '';
+    for (const g of r.games) {
+      if (g.platform !== lastPlat) { out.push(el('h3', {textContent: g.platform_name || g.platform})); lastPlat = g.platform; }
+      out.push(row(g.name, g.size_mb + ' MB', button('Copy to PS5', () => {
+        if (confirm('Copy ' + g.name + ' to the PS5?')) post('/api/games/usb', g);
+      })));
+    }
+    $('usb-games').replaceChildren(...out);
+  } catch (e) { $('usb-games').replaceChildren(el('p', {className: 'err', textContent: 'Failed to scan USB.'})); }
+}
+$('b-usb-refresh').onclick = refreshUsb;
+
+// --- Remote upload ---
+function setUploadPlatform(p) {
+  uploadPlatform = p;
+  $('upload-plats').replaceChildren(...Object.entries(PLATFORMS).map(([k, v]) => {
+    const b = button(v[0], () => setUploadPlatform(k), k === p ? 'on' : '');
+    b.setAttribute('aria-pressed', k === p);
+    return b;
+  }));
+}
+setUploadPlatform('ps2');
+
+const dropZone = $('drop-zone');
+dropZone.onclick = () => $('file-input').click();
+$('file-input').onchange = (e) => { if (e.target.files.length) uploadFile(e.target.files[0]); };
+dropZone.ondragover = (e) => { e.preventDefault(); dropZone.style.borderColor = 'var(--accent)'; };
+dropZone.ondragleave = () => { dropZone.style.borderColor = 'var(--border)'; };
+dropZone.ondrop = (e) => {
+  e.preventDefault(); dropZone.style.borderColor = 'var(--border)';
+  if (e.dataTransfer.files.length) uploadFile(e.dataTransfer.files[0]);
+};
+
+async function uploadFile(file) {
+  const job = $('upload-job');
+  job.className = 'job running'; job.textContent = 'Uploading ' + file.name + ' (' + size(file.size) + ')...';
+  const form = new FormData();
+  form.append('file', file);
+  form.append('platform', uploadPlatform);
+  try {
+    const r = await fetch('/api/games/upload', {method: 'POST', body: form}).then(r => r.json());
+    if (r.ok) {
+      job.className = 'job done'; job.textContent = 'Uploaded ' + r.filename + '. Copying to PS5...';
+      const ok = await post('/api/games/local', {filename: r.filename, dir: uploadPlatform});
+      if (ok) { job.className = 'job done'; job.textContent = r.filename + ' copied to PS5.'; }
+      else { job.className = 'job failed'; job.textContent = 'Upload OK, but copy to PS5 failed.'; }
+    } else {
+      job.className = 'job failed'; job.textContent = r.error || 'Upload failed.';
+    }
+  } catch (e) { job.className = 'job failed'; job.textContent = 'Upload failed: ' + e.message; }
+}
+
 $('url').oninput = () => {
   try { $('fname').value = decodeURIComponent(new URL($('url').value).pathname.split('/').pop()); } catch (e) {}
 };
@@ -1338,6 +1516,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 "app_job": deploy_app_status,
                 "xfer_job": xfer_status,
                 "fw_job": fw_upload_status,
+                "ps5_fw": read_ps5_info(),
             })
         elif path == "/api/payloads":
             self.respond_json(list_payloads())
@@ -1363,6 +1542,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.respond_json({"error": "The PS5 is not reachable. Jailbreak it first.", "items": []})
         elif path == "/api/games/local":
             self.respond_json({"error": "", "items": list_local_uploads()})
+        elif path == "/api/games/usb":
+            self.respond_json(list_usb_games())
         elif path == "/api/nas/list":
             self.respond_json(nas_list_dir(query.get("path", [""])[0]))
         elif path == "/api/sync/status":
@@ -1402,6 +1583,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     log(f"Deleted {name} from {GAME_DIRS[platform]}")
                 except Exception as e:
                     ok, error = False, f"Delete failed: {e}"
+        elif self.path == "/api/games/upload":
+            ok, result = handle_upload(self)
+            self.respond_json({"ok": ok, "error": "" if ok else result, "filename": result if ok else ""})
+            return
+        elif self.path == "/api/games/usb":
+            name = body.get("name", "")
+            path = body.get("path", "")
+            plat = body.get("platform", "ps2")
+            if not name or not path:
+                ok, error = False, "No game selected"
+            else:
+                ok = start_xfer(name, lambda st: usb_to_ps5(body, st))
+                error = "A transfer is already running."
         elif self.path in ("/api/games/url", "/api/games/local", "/api/games/nas"):
             ok, error = self.start_game_transfer(body)
         elif self.path == "/api/sync/check":

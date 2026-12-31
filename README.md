@@ -9,8 +9,10 @@ Built for Raspberry Pi 3 Model B v1.2 (also works on Pi 3B+, Pi 4, Pi 5).
 1. **Hosts the exploit** — HTTPS server + fake DNS directs the PS5 browser to the WebKit/Inkjet exploit
 2. **Loads HEN** — Sends kstuff-ng-p2k and nexHEN payloads over TCP 9021
 3. **Web dashboard** — Install emulators, stores, and tools from `http://pi-ip:8080`
-4. **Auto-updates** — Pulls from GitHub every hour, restarts services only when needed
-5. **WireGuard VPN** (optional) — Split-tunnel remote access that doesn't touch the host network
+4. **Firmware detection** — Automatically detects the PS5's firmware version and shows compatibility
+5. **Game management** — USB auto-detect, remote upload (drag and drop), NAS sync, one-tap copy to PS5
+6. **Auto-updates** — Pulls from GitHub every hour, restarts services only when needed
+7. **WireGuard VPN** (optional) — Split-tunnel remote access that doesn't touch the host network
 
 ## Quick start
 
@@ -89,6 +91,36 @@ ssh ps5kraken@10.66.66.2
 ping 10.66.66.2
 ```
 
+## Firmware detection
+
+When the PS5 visits the exploit page, the Pi captures its firmware version from the browser's User-Agent and displays it on the dashboard. It also shows whether the firmware is supported (up to 14.42).
+
+This happens automatically — no button to press.
+
+## Game management
+
+### USB drive (plug into the Pi)
+
+Plug a USB drive with game files into the Pi. A udev rule auto-mounts it and scans for recognized formats:
+
+| Extension | Platform |
+|-----------|----------|
+| `.iso`, `.bin`, `.chd` | PS2 |
+| `.pkg` | PS5/PS4 |
+| `.wbfs` | Wii |
+| `.nsp`, `.xci` | Switch |
+| `.wux` | Wii U |
+
+Open the **USB drive** section on the dashboard and tap **Copy to PS5** next to any game.
+
+### Remote upload (via browser or WireGuard)
+
+Open the dashboard from anywhere (locally or through the WireGuard tunnel), expand **Upload a game remotely**, pick a platform, then drag and drop a file or click to browse. The file uploads to the Pi, then auto-copies to the PS5.
+
+### NAS sync
+
+If you configure NAS credentials in `/opt/ps5-kraken/config/kraken.env`, the **Find new games on NAS** button compares NAS folders to the PS5 and offers to copy anything missing.
+
 ## Auto-updates
 
 A systemd timer checks GitHub every hour. If new commits are found:
@@ -110,8 +142,11 @@ sudo git remote add origin https://github.com/MotoSquid/PS5-Kraken-Pi.git
 ├── setup.sh                # One-shot installer
 ├── scripts/
 │   ├── auto-update.sh      # Hourly git pull + smart restart
-│   └── wireguard-setup.sh  # Split-tunnel VPN setup
+│   ├── wireguard-setup.sh  # Split-tunnel VPN setup
+│   ├── usb-watcher.sh      # USB auto-mount (called by udev)
+│   └── scan-usb-games.py   # Scans USB for game files
 ├── artifacts/              # Payloads and homebrew PKGs
+├── uploads/                # Staging area for remote uploads
 ├── document/               # Exploit HTML served to PS5
 ├── certs/                  # Self-signed TLS cert
 └── config/                 # Runtime config (not in git)

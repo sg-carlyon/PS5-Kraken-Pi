@@ -23,7 +23,7 @@ echo "Hardware: $PI_MODEL"
 # Install dependencies
 echo "Installing packages..."
 apt-get update -qq
-apt-get install -y -qq python3 python3-pip git smbclient > /dev/null 2>&1
+apt-get install -y -qq python3 python3-pip git smbclient exfat-fuse exfat-utils ntfs-3g > /dev/null 2>&1
 echo "Packages installed"
 
 # Create service user if missing
@@ -148,6 +148,23 @@ RandomizedDelaySec=5min
 [Install]
 WantedBy=timers.target
 SVCEOF
+
+# --- USB auto-detect ---
+
+mkdir -p /media/ps5kraken
+
+cat > /etc/udev/rules.d/99-ps5kraken-usb.rules << 'UDEVEOF'
+ACTION=="add", SUBSYSTEM=="block", ENV{ID_FS_USAGE}=="filesystem", RUN+="/opt/ps5-kraken/scripts/usb-watcher.sh add /dev/%k"
+ACTION=="remove", SUBSYSTEM=="block", RUN+="/opt/ps5-kraken/scripts/usb-watcher.sh remove /dev/%k"
+UDEVEOF
+
+udevadm control --reload-rules 2>/dev/null || true
+echo "USB auto-detect configured"
+
+# --- Uploads directory for remote game push ---
+
+mkdir -p "$INSTALL_DIR/uploads"
+chown "$SERVICE_USER":"$SERVICE_USER" "$INSTALL_DIR/uploads"
 
 # Enable and start
 systemctl daemon-reload

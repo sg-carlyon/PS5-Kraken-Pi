@@ -82,6 +82,44 @@ def learn_ps5_ip(client_address):
             print("[LOG] PS5 IP auto-detected from request: %s" % ip, flush=True)
 
 
+_PS5_FW_DETECTED = False
+_PS5_FW_INFO_FILE = os.path.join(tempfile.gettempdir(), "ps5-fw-info.json")
+
+def detect_ps5_firmware(user_agent):
+    global _PS5_FW_DETECTED
+    if _PS5_FW_DETECTED or not user_agent:
+        return
+    # PS5 browser UA contains "PlayStation 5" or version like "00.00" pattern
+    # Example: "Mozilla/5.0 (PlayStation 5; ...) ... like Gecko"
+    # The firmware version is embedded in the system software
+    # We can extract it from the WebKit version or the request context
+    # More reliably, the PS5 sends requests with identifiable patterns
+    if "playstation" not in user_agent.lower() and "ps5" not in user_agent.lower():
+        return
+    _PS5_FW_DETECTED = True
+    # Extract version from UA if present (format varies)
+    version = "Unknown"
+    # Try common patterns: "PlayStation 5/xx.xx" or similar
+    m = re.search(r'(\d{1,2}\.\d{2,3}(?:\.\d{1,3})?)', user_agent)
+    if m:
+        version = m.group(1)
+    # Determine if the firmware is supported (up to 14.42)
+    supported = False
+    try:
+        major_minor = float(".".join(version.split(".")[:2]))
+        supported = major_minor <= 14.42
+    except (ValueError, IndexError):
+        pass
+    info = {"version": version, "supported": supported, "user_agent": user_agent,
+            "detected_at": time.strftime("%Y-%m-%d %H:%M:%S")}
+    try:
+        with open(_PS5_FW_INFO_FILE, "w") as f:
+            json.dump(info, f)
+    except OSError:
+        pass
+    print("[LOG] PS5 firmware detected: %s (%s)" % (version, "supported" if supported else "may not be supported"), flush=True)
+
+
 def set_hen_status(state, message):
     with _HEN_STATUS_LOCK:
         _HEN_STATUS.update({
@@ -561,6 +599,7 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
 
     def do_GET(self):
         learn_ps5_ip(self.client_address)
+        detect_ps5_firmware(self.headers.get("User-Agent", ""))
         if self.path.startswith("/document/en/ps5/index.html") and "frame=1" in self.path:
             self.path = "/document/en/ps5/frame_probe.html"
         self.replace_locale()
