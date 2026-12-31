@@ -69,7 +69,50 @@ fi
 
 # Detect Pi IP
 PI_IP=$(hostname -I | awk '{print $1}')
-echo "Pi IP: $PI_IP"
+GATEWAY=$(ip route | awk '/default/ {print $3; exit}')
+IFACE=$(ip route | awk '/default/ {print $5; exit}')
+echo "Pi IP: $PI_IP (interface: $IFACE, gateway: $GATEWAY)"
+
+# --- Static IP ---
+echo ""
+echo "A static IP means the dashboard address never changes."
+echo "Current IP: $PI_IP on $IFACE (gateway $GATEWAY)"
+read -rp "Set a static IP? [Y/n] " SETUP_STATIC
+if [[ "${SETUP_STATIC,,}" != "n" ]]; then
+    read -rp "Static IP to use [$PI_IP]: " STATIC_IP
+    STATIC_IP="${STATIC_IP:-$PI_IP}"
+    read -rp "Gateway [$GATEWAY]: " STATIC_GW
+    STATIC_GW="${STATIC_GW:-$GATEWAY}"
+
+    # Use dhcpcd if available (Raspberry Pi OS default), otherwise nmcli
+    if command -v dhcpcd &>/dev/null && [ -f /etc/dhcpcd.conf ]; then
+        # Remove any existing static config for this interface
+        sed -i "/^# PS5-Kraken static/,/^$/d" /etc/dhcpcd.conf
+        cat >> /etc/dhcpcd.conf << DHCPEOF
+
+# PS5-Kraken static IP
+interface $IFACE
+static ip_address=$STATIC_IP/24
+static routers=$STATIC_GW
+static domain_name_servers=$STATIC_GW 8.8.8.8
+
+DHCPEOF
+        echo "Static IP configured via dhcpcd: $STATIC_IP"
+    elif command -v nmcli &>/dev/null; then
+        CONN=$(nmcli -t -f NAME,DEVICE con show --active | grep "$IFACE" | head -1 | cut -d: -f1)
+        if [ -n "$CONN" ]; then
+            nmcli con mod "$CONN" ipv4.addresses "$STATIC_IP/24" ipv4.gateway "$STATIC_GW" \
+                ipv4.dns "$STATIC_GW 8.8.8.8" ipv4.method manual 2>/dev/null
+            echo "Static IP configured via NetworkManager: $STATIC_IP"
+        else
+            echo "Warning: could not find active connection for $IFACE, skipping static IP"
+        fi
+    else
+        echo "Warning: neither dhcpcd nor NetworkManager found, skipping static IP"
+        echo "Set a static IP manually or use a DHCP reservation on the router"
+    fi
+    PI_IP="$STATIC_IP"
+fi
 
 # Write config
 mkdir -p "$INSTALL_DIR/config"

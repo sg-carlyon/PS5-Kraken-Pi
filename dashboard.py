@@ -916,6 +916,63 @@ def list_payloads():
     return payloads
 
 
+def handle_troubleshoot(action):
+    if action == "status":
+        try:
+            info = ps5_status()
+            parts = [f"PS5: {info.get('state', 'unknown')}"]
+            svcs = info.get("services", {})
+            for name, up in svcs.items():
+                parts.append(f"{name}: {'on' if up else 'off'}")
+            fw = read_ps5_info()
+            if fw.get("version"):
+                parts.append(f"FW: {fw['version']}")
+            return {"ok": True, "message": " | ".join(parts)}, ""
+        except Exception as e:
+            return {"ok": False, "message": f"Check failed: {e}"}, ""
+    elif action == "reload-hen":
+        try:
+            ok, err = send_payload("nexhen/nexHEN-PS5.elf")
+            if not ok:
+                return {"ok": False, "message": f"Failed to send HEN: {err}"}, ""
+            return {"ok": True, "message": "HEN payload sent. Wait a few seconds for it to load."}, ""
+        except Exception as e:
+            return {"ok": False, "message": f"Failed: {e}"}, ""
+    elif action == "restart-host":
+        try:
+            subprocess.run(["systemctl", "restart", "ps5-host"], check=True, timeout=10)
+            log("Restarted ps5-host via troubleshoot")
+            return {"ok": True, "message": "Jailbreak server restarted. The PS5 will need to re-jailbreak."}, ""
+        except Exception as e:
+            return {"ok": False, "message": f"Restart failed: {e}"}, ""
+    elif action == "restart-dashboard":
+        log("Restarting ps5-dashboard via troubleshoot")
+        subprocess.Popen(["systemctl", "restart", "ps5-dashboard"])
+        return {"ok": True, "message": "Dashboard restarting... page will reload shortly."}, ""
+    elif action == "reboot-pi":
+        log("Rebooting Pi via troubleshoot")
+        subprocess.Popen(["reboot"])
+        return {"ok": True, "message": "Rebooting... everything will be back in about a minute."}, ""
+    return {"ok": False, "message": "Unknown action"}, ""
+
+
+def ps5_usb_copy(usb_src, dest, status):
+    status["detail"] = f"Copying {usb_src.rsplit('/', 1)[-1]}..."
+    ftp = ftp_connect_dash()
+    try:
+        ftp_mkdirs_dash(ftp, dest.rsplit("/", 1)[0])
+        # Use FTP to copy from one PS5 path to another via SITE command or read+write
+        # Since FTP can't do server-side copies, we stream through the Pi
+        import io
+        buf = io.BytesIO()
+        ftp.retrbinary(f"RETR {usb_src}", buf.write)
+        total = buf.tell()
+        buf.seek(0)
+        return ftp_store(ftp, dest, buf, total, mb_progress(status))
+    finally:
+        ftp.close()
+
+
 def list_usb_games():
     if USB_STATE_FILE.is_file():
         try:
@@ -1114,7 +1171,7 @@ pre { background: #04060a; border-radius: 8px; padding: 10px; margin-top: 6px; f
     <div class="btns" id="platforms"></div>
     <p class="dim" id="folder" style="margin-top:8px"></p>
     <div class="btns">
-      <button id="b-ps5">On the PS5</button><button id="b-nas">On the NAS</button><button id="b-local">On this server</button>
+      <button id="b-ps5">On the PS5</button><button id="b-ps5usb">PS5 USB</button><button id="b-nas">On the NAS</button><button id="b-local">On this server</button>
     </div>
     <div id="files" style="margin-top:10px"></div>
     <h3>From a link</h3>
@@ -1130,6 +1187,21 @@ pre { background: #04060a; border-radius: 8px; padding: 10px; margin-top: 6px; f
   <div id="bios" style="margin-top:10px"></div>
   <div class="job" id="fw-job" role="status"></div>
 </details>
+
+<section>
+  <div class="head"><h2>Troubleshoot</h2></div>
+  <p class="dim" style="margin-top:4px">Quick fixes if something stops working.</p>
+  <div class="btns" style="margin-top:12px">
+    <button id="tb-hen">Reload HEN</button>
+    <button id="tb-host">Restart jailbreak server</button>
+    <button id="tb-dash">Restart dashboard</button>
+    <button id="tb-status">Check PS5 status</button>
+  </div>
+  <div class="btns" style="margin-top:8px">
+    <button id="tb-reboot" style="border-color:var(--red);color:var(--red)">Reboot Pi</button>
+  </div>
+  <div class="job" id="tb-job" role="status"></div>
+</section>
 
 <details class="card" id="advanced">
   <summary>Advanced: payloads and logs</summary>
@@ -1429,6 +1501,50 @@ async function refreshLogs() {
 }
 $('advanced').ontoggle = refreshLogs;
 
+// --- Troubleshoot buttons ---
+async function tbAction(action, confirmMsg) {
+  if (confirmMsg && !confirm(confirmMsg)) return;
+  const job = $('tb-job');
+  job.className = 'job running'; job.textContent = 'Working...';
+  try {
+    const r = await fetch('/api/troubleshoot', {method: 'POST', body: JSON.stringify({action})}).then(r => r.json());
+    job.className = 'job ' + (r.ok ? 'done' : 'failed');
+    job.textContent = r.message || (r.ok ? 'Done' : r.error);
+    if (action === 'status') {
+      job.className = 'job ' + (r.ok ? 'done' : 'failed');
+      job.textContent = r.message;
+    }
+  } catch (e) { job.className = 'job failed'; job.textContent = 'Failed: ' + e.message; }
+  setTimeout(refresh, 1500);
+}
+$('tb-hen').onclick = () => tbAction('reload-hen');
+$('tb-host').onclick = () => tbAction('restart-host', 'Restart the jailbreak server? The PS5 will need to re-jailbreak.');
+$('tb-dash').onclick = () => tbAction('restart-dashboard', 'Restart the dashboard? This page will reload in a few seconds.');
+$('tb-status').onclick = () => tbAction('status');
+$('tb-reboot').onclick = () => tbAction('reboot-pi', 'Reboot the Raspberry Pi? Everything will go offline for about a minute.');
+
+// --- PS5 USB browsing ---
+$('b-ps5usb').onclick = () => {
+  browse('/api/games/ps5usb?dir=' + platform, f => {
+    if (f.is_dir) return [button('Open', () => browsePS5USB(f.name), 'quiet')];
+    return [button('Copy to games', () => {
+      if (confirm('Copy ' + f.name + ' from PS5 USB to the ' + PLATFORMS[platform][0] + ' games folder?'))
+        post('/api/games/ps5usb-copy', {name: f.name, dir: platform});
+    })];
+  });
+};
+function browsePS5USB(subdir) {
+  const path = subdir ? '&subdir=' + encodeURIComponent(subdir) : '';
+  browse('/api/games/ps5usb?dir=' + platform + path, f => {
+    const full = subdir ? subdir + '/' + f.name : f.name;
+    if (f.is_dir) return [button('Open', () => browsePS5USB(full), 'quiet')];
+    return [button('Copy to games', () => {
+      if (confirm('Copy ' + f.name + ' to ' + PLATFORMS[platform][0] + ' games?'))
+        post('/api/games/ps5usb-copy', {name: f.name, subdir: subdir || '', dir: platform});
+    })];
+  });
+}
+
 async function init() {
   setPlatform('ps2');
   refresh();
@@ -1544,6 +1660,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.respond_json({"error": "", "items": list_local_uploads()})
         elif path == "/api/games/usb":
             self.respond_json(list_usb_games())
+        elif path == "/api/games/ps5usb":
+            platform = query.get("dir", ["ps2"])[0]
+            subdir = query.get("subdir", [""])[0]
+            usb_path = "/mnt/usb0" + (f"/{subdir}" if subdir else "")
+            try:
+                self.respond_json({"error": "", "items": ftp_list_dir(usb_path)})
+            except Exception:
+                self.respond_json({"error": "No USB drive detected on the PS5, or PS5 not reachable.", "items": []})
         elif path == "/api/nas/list":
             self.respond_json(nas_list_dir(query.get("path", [""])[0]))
         elif path == "/api/sync/status":
@@ -1606,6 +1730,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 error = "nothing to sync"
             else:
                 ok = start_xfer("Sync", lambda st: sync_items(items, st))
+        elif self.path == "/api/troubleshoot":
+            ok, error = handle_troubleshoot(body.get("action", ""))
+            self.respond_json(ok)
+            return
+        elif self.path == "/api/games/ps5usb-copy":
+            name = body.get("name", "").strip()
+            subdir = body.get("subdir", "").strip()
+            plat = body.get("dir", "ps2")
+            if not name or "/" in name or plat not in GAME_DIRS:
+                ok, error = False, "Invalid file or platform"
+            else:
+                usb_src = "/mnt/usb0" + (f"/{subdir}" if subdir else "") + f"/{name}"
+                dest = f"{GAME_DIRS[plat]}/{name}"
+                ok = start_xfer(name, lambda st: ps5_usb_copy(usb_src, dest, st))
+                error = "A transfer is already running."
         elif self.path == "/api/apps/deploy":
             app = next((a for a in APPS if a["key"] == body.get("app")), None)
             bios = next((b for b in NAS_BIOS_FILES if b["key"] == body.get("bios")), None)
