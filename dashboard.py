@@ -35,7 +35,7 @@ PAYLOAD_DELAY = 5  # seconds between payloads
 INSTALLER_DELAY = 8  # lets the loader settle after an installer starts
 
 AUTODEPLOY_PAYLOADS = [
-    ("Payload Manager", "payload-manager/pldmgr_v0.6.6.elf"),
+    ("Payload Manager", "payload-manager/pldmgr_v0.6.7.elf"),
     ("ShadowMountPlus", "shadowmountplus/shadowmountplus.elf"),
 ]
 
