@@ -84,7 +84,7 @@ def hen_up(timeout=1.0):
 
 
 def ps5_status():
-    ports = {"loader": 9021, "nexhen": NEXHEN_PORT, "aniketos": 5055, "ftp": FTP_PORT, "prism5": 8787}
+    ports = {"loader": 9021, "nexhen": NEXHEN_PORT, "aniketos": 5055, "ftp": FTP_PORT, "fgng": 8111}
     with ThreadPoolExecutor(len(ports)) as pool:
         up = dict(zip(ports, pool.map(lambda p: port_open(PS5_IP, p, 0.5), ports.values())))
     hen = "nexHEN" if up["nexhen"] else "AniketosHEN" if up["aniketos"] else ""
@@ -98,7 +98,7 @@ def ps5_status():
         "state": state,
         "ip": PS5_IP,
         "hen": hen,
-        "services": {"Loader": up["loader"], "HEN": bool(hen), "FTP": up["ftp"], "Prism5": up["prism5"]},
+        "services": {"Loader": up["loader"], "HEN": bool(hen), "FTP": up["ftp"], "FGNG": up["fgng"]},
     }
 
 
@@ -391,9 +391,9 @@ APPS = [
     {"key": "jobeeslair", "group": "Stores", "name": "Jobee'sLair", "desc": "Store with TorBox and phone companion (v1.0.1)",
      "file": "/data/homebrew/JobeesLair.exfat",
      "url": "https://github.com/JVK3R/JobeesLair/releases/download/v1.0.1/JobeesLair.exfat"},
-    {"key": "blackbox", "group": "Stores", "name": "BlackBox", "desc": "Store with phone panel (v2.2.0)",
-     "file": "/data/homebrew/BlackBox-2.2.0.exfat",
-     "url": "https://github.com/D3ATHLY/blackbox/releases/download/2.2.0/BlackBox-2.2.0.exfat"},
+    {"key": "blackbox", "group": "Stores", "name": "BlackBox", "desc": "Store with phone panel (v2.3.1)",
+     "file": "/data/homebrew/BlackBox-2.3.1.exfat",
+     "url": "https://github.com/D3ATHLY/blackbox/releases/download/2.3.1/BlackBox-2.3.1.exfat"},
     {"key": "pegasus", "group": "Stores", "name": "Pegasus DL+", "desc": "Download manager and file browser (v2.0.11)",
      "file": "/data/homebrew/PPSA99998.ffpfsc",
      "url": "https://github.com/pegasus-ps5/pegasus-dl/releases/download/native-v2.0.11/PPSA99998.ffpfsc"},
@@ -401,15 +401,15 @@ APPS = [
      "title": "PPSA99424"},
 {"key": "ps5save", "group": "Tools", "name": "PS5Save", "desc": "USB save backup payload — plug in USB first (v4)",
      "elf": "payloads/ps5save-v4.elf", "manual": True},
-    {"key": "psbox", "group": "Tools", "name": "PSBox Cloud Gaming", "desc": "Xbox Cloud Gaming, Remote Play and GeForce NOW (v2.0.1)",
+    {"key": "psbox", "group": "Tools", "name": "PSBox Cloud Gaming", "desc": "Xbox Cloud Gaming, Remote Play and GeForce NOW (v2.0.2)",
      "title": "PPSA99810"},
     {"key": "ps5lm", "group": "Tools", "name": "PS5LM Plus", "desc": "Run AI models on the console — install via ProsperoStore",
      "title": "PPSA99581"},
-    {"key": "prosperodrop", "group": "Tools", "name": "ProsperoDrop", "desc": "Download manager, torrent client and debrid (v2.2.6)",
-     "elf": "prosperodrop/ProsperoDrop-PS5-v2.2.6.elf"},
-    {"key": "prism5", "group": "Tools", "name": "Prism5",
-     "desc": "Upscaling and frame generation. Can crash apps; stays on until you reboot",
-     "elf": "prism5/prism5-a7c0ed9.elf", "manual": True},
+    {"key": "prosperodrop", "group": "Tools", "name": "ProsperoDrop", "desc": "Download manager, torrent client and debrid (v2.2.8)",
+     "elf": "prosperodrop/ProsperoDrop-PS5-v2.2.8.elf"},
+    {"key": "fgng", "group": "Tools", "name": "FGNG",
+     "desc": "Frame generation (v1.0.1). Can crash apps; stays on until you reboot",
+     "elf": "fgng/ps5-fg-ng-1.0.1.elf", "manual": True},
     {"key": "activator", "group": "Tools", "name": "AIO-Activator",
      "desc": "Offline account activation. Run once, then reboot", "step": "activator", "manual": True},
 ]
